@@ -1,28 +1,79 @@
+"""Inverted index: write posting lists to files and read them back.
+
+This is the staff file with a few changes, marked with "TEAM:":
+1. posting_locs keeps only file names, so any base_dir works.
+2. A tf above 65,535 is saved as 65,535 (it used to wrap around to 0).
+3. Bucket files are read and written in one piece, with retries.
+4. An index that was loaded from a file can be saved again.
+5. read_posting_arrays is a fast NumPy reader.
+"""
 import sys
 from collections import Counter, OrderedDict
 import itertools
 from itertools import islice, count, groupby
-import pandas as pd
+import io
 import os
 import re
 from operator import itemgetter
-from time import time
+from time import time, sleep
 from pathlib import Path
 import pickle
+import numpy as np
 from google.cloud import storage
 from collections import defaultdict
 from contextlib import closing
 
-PROJECT_ID = 'YOUR-PROJECT-ID-HERE'
+TEAM_VERSION = 1
+PROJECT_ID = 'information-retrieval-512907'
 def get_bucket(bucket_name):
     return storage.Client(PROJECT_ID).bucket(bucket_name)
 
-def _open(path, mode, bucket=None):
+def _retry(action, tries=5):
+    """This function runs an action and tries again if it fails.
+    It waits longer after each failure, and it raises the error if the last try fails."""
+
+    for i in range(tries):
+        try:
+            return action()
+        except Exception:
+            if i == tries - 1:
+                raise
+            sleep(2 ** i)
+
+class _BucketFile(io.BytesIO):
+    """This class is a file that is kept in memory.
+    When the file is closed, all of its data is uploaded to the bucket."""
+
+    def __init__(self, blob):
+        """This function creates an empty file in memory and remembers where to upload it."""
+
+        super().__init__()
+        self._blob = blob
+        self.name = blob.name
+
+    def close(self): 
+        """This function uploads the data to the bucket and then closes the file."""
+
+        if not self.closed:
+            data = self.getvalue()
+            _retry(lambda: self._blob.upload_from_string(
+                data, content_type='application/octet-stream'))
+        super().close()
+
+def _open(path, mode, bucket=None): # We modified the staff function
+    """This function opens a file for reading or writing.
+    It uses the bucket if one is given, and otherwise it uses the local disk."""
+
     if bucket is None:
         return open(path, mode)
-    return bucket.blob(path).open(mode)
+    blob = bucket.blob(path)
+    if 'w' in mode:
+        return _BucketFile(blob)
+    # Old library versions use a different name for the download function.
+    download = getattr(blob, 'download_as_bytes', None) or blob.download_as_string
+    return io.BytesIO(_retry(download))
 
-# Let's start with a small block size of 30 bytes just to test things out. 
+
 BLOCK_SIZE = 1999998
 
 class MultiFileWriter:
@@ -48,7 +99,7 @@ class MultiFileWriter:
                 pos, remaining = 0, BLOCK_SIZE
             self._f.write(b[:remaining])
             name = self._f.name if hasattr(self._f, 'name') else self._f._blob.name
-            locs.append((name, pos))
+            locs.append((os.path.basename(name), pos))
             b = b[remaining:]
         return locs
 
@@ -143,7 +194,8 @@ class InvertedIndex:
             from the object's state dictionary. 
         """
         state = self.__dict__.copy()
-        del state['_posting_list']
+        # TEAM: pop also works for an index that was loaded from a file.
+        state.pop('_posting_list', None)
         return state
 
     def posting_lists_iter(self, base_dir, bucket_name=None):
@@ -173,6 +225,16 @@ class InvertedIndex:
                 posting_list.append((doc_id, tf))
         return posting_list
 
+    def read_posting_arrays(self, base_dir, w, bucket_name=None):
+        """TEAM: fast version of read_a_posting_list. Returns two arrays: doc ids and tfs."""
+        if w not in self.posting_locs:
+            return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+        with closing(MultiFileReader(base_dir, bucket_name)) as reader:
+            b = reader.read(self.posting_locs[w], self.df[w] * TUPLE_SIZE)
+        # Read all the 6-byte postings at once instead of one by one.
+        rows = np.frombuffer(b, dtype=np.dtype([('id', '>u4'), ('tf', '>u2')]))
+        return rows['id'].astype(np.int64), rows['tf'].astype(np.int64)
+
     @staticmethod
     def write_a_posting_list(b_w_pl, base_dir, bucket_name=None):
         posting_locs = defaultdict(list)
@@ -181,7 +243,8 @@ class InvertedIndex:
         with closing(MultiFileWriter(base_dir, bucket_id, bucket_name)) as writer:
             for w, pl in list_w_pl: 
                 # convert to bytes
-                b = b''.join([(doc_id << 16 | (tf & TF_MASK)).to_bytes(TUPLE_SIZE, 'big')
+                # TEAM: min() keeps a large tf at 65,535 instead of wrapping around to 0.
+                b = b''.join([(doc_id << 16 | min(tf, TF_MASK)).to_bytes(TUPLE_SIZE, 'big')
                               for doc_id, tf in pl])
                 # write to file(s)
                 locs = writer.write(b)

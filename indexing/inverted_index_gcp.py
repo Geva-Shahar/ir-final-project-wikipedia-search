@@ -1,12 +1,5 @@
 """Inverted index: write posting lists to files and read them back.
 
-This is the staff file with a few changes, marked with "TEAM:":
-1. posting_locs keeps only file names, so any base_dir works.
-2. A tf above 65,535 is saved as 65,535 (it used to wrap around to 0).
-3. Bucket files are read and written in one piece, with retries.
-4. An index that was loaded from a file can be saved again.
-5. read_posting_arrays is a fast NumPy reader.
-"""
 import sys
 from collections import Counter, OrderedDict
 import itertools
@@ -194,7 +187,7 @@ class InvertedIndex:
             from the object's state dictionary. 
         """
         state = self.__dict__.copy()
-        # TEAM: pop also works for an index that was loaded from a file.
+        # pop also works for an index that was loaded from a file.
         state.pop('_posting_list', None)
         return state
 
@@ -226,7 +219,7 @@ class InvertedIndex:
         return posting_list
 
     def read_posting_arrays(self, base_dir, w, bucket_name=None):
-        """TEAM: fast version of read_a_posting_list. Returns two arrays: doc ids and tfs."""
+        """fast version of read_a_posting_list. Returns two arrays: doc ids and tfs."""
         if w not in self.posting_locs:
             return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
         with closing(MultiFileReader(base_dir, bucket_name)) as reader:
@@ -243,7 +236,6 @@ class InvertedIndex:
         with closing(MultiFileWriter(base_dir, bucket_id, bucket_name)) as writer:
             for w, pl in list_w_pl: 
                 # convert to bytes
-                # TEAM: min() keeps a large tf at 65,535 instead of wrapping around to 0.
                 b = b''.join([(doc_id << 16 | min(tf, TF_MASK)).to_bytes(TUPLE_SIZE, 'big')
                               for doc_id, tf in pl])
                 # write to file(s)

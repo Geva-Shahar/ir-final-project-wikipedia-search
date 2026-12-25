@@ -1,4 +1,3 @@
-"""Inverted index: write posting lists to files and read them back.
 
 import sys
 from collections import Counter, OrderedDict

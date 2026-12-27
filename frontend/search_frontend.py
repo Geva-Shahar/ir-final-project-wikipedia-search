@@ -1,4 +1,61 @@
+import os
+import re
+import sys
+from pathlib import Path
+
 from flask import Flask, request, jsonify
+from nltk.corpus import stopwords
+
+from indexing import inverted_index_gcp
+from indexing.inverted_index_gcp import InvertedIndex
+from indexing.doc_data import DocData
+
+# Use the original module name for loading pickle files
+sys.modules["inverted_index_gcp"] = inverted_index_gcp
+
+BUCKET_NAME = "342728409"
+N = 6348910
+
+DATA_DIR = Path(os.environ.get("IR_DATA_DIR", Path.home() / "ir_data"))
+
+BODY_DIR = "postings_gcp"
+TITLE_DIR = "title_index"
+ANCHOR_DIR = "anchor_index"
+
+# Stopwords used in the indexing process
+english_stopwords = frozenset(stopwords.words('english'))
+
+corpus_stopwords = [
+    "category", "references", "also", "external", "links",
+    "may", "first", "see", "history", "people", "one", "two",
+    "part", "thumb", "including", "second", "following",
+    "many", "however", "would", "became"
+]
+
+all_stopwords = english_stopwords.union(corpus_stopwords)
+
+RE_WORD = re.compile(r"""[\#\@\w](['\-]?\w){2,24}""", re.UNICODE)
+
+
+def tokenize(text):
+    if not text:
+        return []
+
+    tokens = [token.group() for token in RE_WORD.finditer(text.lower())]
+    tokens = [token for token in tokens if token not in all_stopwords]
+    return tokens
+
+def load_data():
+    # Load the three indexes
+    body_index = InvertedIndex.read_index(DATA_DIR / BODY_DIR, "body_index")
+    title_index = InvertedIndex.read_index(DATA_DIR / TITLE_DIR, "index")
+    anchor_index = InvertedIndex.read_index(DATA_DIR / ANCHOR_DIR, "index")
+
+    # Load document information
+    docs = DocData.load(DATA_DIR / "doc_data")
+
+    return body_index, title_index, anchor_index, docs
+
 
 class MyFlaskApp(Flask):
     def run(self, host=None, port=None, debug=None, **options):

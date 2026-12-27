@@ -4,6 +4,7 @@ import sys
 from collections import Counter
 from math import log10
 from pathlib import Path
+from functools import lru_cache
 
 import numpy as np
 from flask import Flask, request, jsonify
@@ -47,6 +48,20 @@ def tokenize(text):
     tokens = [token.group() for token in RE_WORD.finditer(text.lower())]
     tokens = [token for token in tokens if token not in all_stopwords]
     return tokens
+
+
+@lru_cache(maxsize=1)
+def load_data():
+    # Load the three indexes
+    body_index = InvertedIndex.read_index(DATA_DIR / BODY_DIR, "body_index")
+    title_index = InvertedIndex.read_index(DATA_DIR / TITLE_DIR, "index")
+    anchor_index = InvertedIndex.read_index(DATA_DIR / ANCHOR_DIR, "index")
+
+    # Load document information
+    docs = DocData.load(DATA_DIR / "doc_data")
+
+    return body_index, title_index, anchor_index, docs
+
 
 def load_data():
     # Load the three indexes
@@ -173,9 +188,12 @@ def search_body():
     query = request.args.get('query', '')
     if len(query) == 0:
       return jsonify(res)
-    # BEGIN SOLUTION
 
+    # BEGIN SOLUTION
+    body_index, _, _, docs = load_data()
+    res = rank_body(query, body_index, docs)
     # END SOLUTION
+
     return jsonify(res)
 
 @app.route("/search_title")

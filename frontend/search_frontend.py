@@ -123,7 +123,7 @@ def rank_body(query, index, docs, top_n=100):
     scores[candidates] /= norms[valid] * query_norm
 
     # Get the top matching documents
-    ranked = candidates[np.argsort(-scores[candidates])][:top_n]
+    ranked = candidates[np.lexsort((docs.ids[candidates], -scores[candidates]))][:top_n]
 
     return docs.results(docs.ids[ranked])
 

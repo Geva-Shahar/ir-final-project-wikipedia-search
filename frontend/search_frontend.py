@@ -1,14 +1,17 @@
 import os
 import re
 import sys
+from collections import Counter
+from math import log10
 from pathlib import Path
 
+import numpy as np
 from flask import Flask, request, jsonify
 from nltk.corpus import stopwords
 
 from indexing import inverted_index_gcp
-from indexing.inverted_index_gcp import InvertedIndex
 from indexing.doc_data import DocData
+from indexing.inverted_index_gcp import InvertedIndex
 
 # Use the original module name for loading pickle files
 sys.modules["inverted_index_gcp"] = inverted_index_gcp
@@ -55,6 +58,65 @@ def load_data():
     docs = DocData.load(DATA_DIR / "doc_data")
 
     return body_index, title_index, anchor_index, docs
+
+
+def get_query_weights(query, index):
+    tokens = tokenize(query)
+    query_counts = Counter(tokens)
+    weights = {}
+
+    for term, tf in query_counts.items():
+        df = index.df.get(term, 0)
+
+        if df == 0:
+            continue
+
+        idf = log10(N / df)
+        weights[term] = tf * idf
+
+    return weights
+
+
+def rank_body(query, index, docs, top_n=100):
+    if top_n <= 0:
+        return []
+
+    query_weights = get_query_weights(query, index)
+
+    if not query_weights:
+        return []
+
+    scores = np.zeros(len(docs))
+
+    # Calculate the dot product
+    for term, weight in query_weights.items():
+        idf = log10(N / index.df[term])
+
+        doc_ids, tfs = index.read_posting_arrays(
+            DATA_DIR / BODY_DIR, term
+        )
+
+        rows, found = docs.find(doc_ids)
+        scores[rows[found]] += weight * tfs[found] * idf
+
+    # Normalize matching documents
+    query_norm = np.linalg.norm(list(query_weights.values()))
+
+    if query_norm == 0:
+        return []
+
+    candidates = np.flatnonzero(scores > 0)
+    norms = docs.norms(docs.ids[candidates])
+
+    valid = norms > 0
+    candidates = candidates[valid]
+
+    scores[candidates] /= norms[valid] * query_norm
+
+    # Get the top matching documents
+    ranked = candidates[np.argsort(-scores[candidates])][:top_n]
+
+    return docs.results(docs.ids[ranked])
 
 
 class MyFlaskApp(Flask):

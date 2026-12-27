@@ -263,9 +263,12 @@ def search_anchor():
     query = request.args.get('query', '')
     if len(query) == 0:
       return jsonify(res)
+
     # BEGIN SOLUTION
-    
+    _, _, anchor_index, docs = load_data()
+    res = rank_binary(query, anchor_index, docs, ANCHOR_DIR)
     # END SOLUTION
+
     return jsonify(res)
 
 @app.route("/get_pagerank", methods=['POST'])

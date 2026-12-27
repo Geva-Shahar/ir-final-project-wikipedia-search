@@ -2,7 +2,7 @@ import os
 import re
 import sys
 from collections import Counter
-from math import log10
+from math import log, log10
 from pathlib import Path
 from functools import lru_cache
 
@@ -61,6 +61,12 @@ def load_data():
     docs = DocData.load(DATA_DIR / "doc_data")
 
     return body_index, title_index, anchor_index, docs
+
+
+@lru_cache(maxsize=1)
+def get_avg_doc_length():
+    _, _, _, docs = load_data()
+    return float(docs.lengths(docs.ids).mean())
 
 
 def get_query_weights(query, index):
@@ -141,6 +147,46 @@ def rank_binary(query, index, docs, folder):
     ranked = sorted(scores, key=lambda doc_id: (-scores[doc_id], doc_id))
 
     return docs.results(ranked)
+
+
+def rank_bm25(query, index, docs, top_n=100, k1=1.5, b=0.75):
+    tokens = set(tokenize(query))
+
+    if not tokens or top_n <= 0:
+        return []
+
+    avgdl = get_avg_doc_length()
+    scores = np.zeros(len(docs))
+
+    if avgdl == 0:
+        return []
+
+    for term in tokens:
+        df = index.df.get(term, 0)
+
+        if df == 0:
+            continue
+
+        idf = log(1 + (N - df + 0.5) / (df + 0.5))
+
+        doc_ids, tfs = index.read_posting_arrays(
+            DATA_DIR / BODY_DIR, term
+        )
+
+        rows, found = docs.find(doc_ids)
+        lengths = docs.lengths(doc_ids[found])
+        tfs = tfs[found]
+
+        # Calculate BM25 scores
+        numerator = tfs * (k1 + 1)
+        denominator = tfs + k1 * (1 - b + b * lengths / avgdl)
+
+        scores[rows[found]] += idf * numerator / denominator
+
+    # Get the top matching documents
+    candidates = np.flatnonzero(scores > 0)
+    ranked = candidates[np.lexsort((docs.ids[candidates], -scores[candidates]))][:top_n]
+    return docs.results(docs.ids[ranked])
 
 
 class MyFlaskApp(Flask):

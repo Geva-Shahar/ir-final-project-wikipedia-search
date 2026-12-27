@@ -122,6 +122,27 @@ def rank_body(query, index, docs, top_n=100):
     return docs.results(docs.ids[ranked])
 
 
+def rank_binary(query, index, docs, folder):
+    tokens = set(tokenize(query))
+    scores = Counter()
+
+    # Count distinct matching query terms
+    for term in tokens:
+        if term not in index.df:
+            continue
+
+        doc_ids, _ = index.read_posting_arrays(
+            DATA_DIR / folder, term
+        )
+
+        scores.update(doc_ids)
+
+    # Sort by the number of matching terms
+    ranked = sorted(scores, key=lambda doc_id: (-scores[doc_id], doc_id))
+
+    return docs.results(ranked)
+
+
 class MyFlaskApp(Flask):
     def run(self, host=None, port=None, debug=None, **options):
         super(MyFlaskApp, self).run(host=host, port=port, debug=debug, **options)
@@ -209,9 +230,12 @@ def search_title():
     query = request.args.get('query', '')
     if len(query) == 0:
       return jsonify(res)
-    # BEGIN SOLUTION
 
+    # BEGIN SOLUTION
+    _, title_index, _, docs = load_data()
+    res = rank_binary(query, title_index, docs, TITLE_DIR)
     # END SOLUTION
+
     return jsonify(res)
 
 @app.route("/search_anchor")

@@ -63,18 +63,6 @@ def load_data():
     return body_index, title_index, anchor_index, docs
 
 
-def load_data():
-    # Load the three indexes
-    body_index = InvertedIndex.read_index(DATA_DIR / BODY_DIR, "body_index")
-    title_index = InvertedIndex.read_index(DATA_DIR / TITLE_DIR, "index")
-    anchor_index = InvertedIndex.read_index(DATA_DIR / ANCHOR_DIR, "index")
-
-    # Load document information
-    docs = DocData.load(DATA_DIR / "doc_data")
-
-    return body_index, title_index, anchor_index, docs
-
-
 def get_query_weights(query, index):
     tokens = tokenize(query)
     query_counts = Counter(tokens)

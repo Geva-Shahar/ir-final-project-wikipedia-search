@@ -149,7 +149,7 @@ def rank_binary(query, index, docs, folder):
     return docs.results(ranked)
 
 
-def rank_bm25(query, index, docs, top_n=100, k1=1.5, b=0.75):
+def rank_bm25(query, index, docs, top_n=100, k1=1.5, b=0.25):
     tokens = set(tokenize(query))
 
     if not tokens or top_n <= 0:
